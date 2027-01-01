@@ -1343,6 +1343,53 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * Removes multiple [songs] from the user-owned YouTube playlist at [browseId]
+     * in chunked requests and updates the open page's track list in place.
+     */
+    fun removeSongsFromPlaylist(
+        browseId: String,
+        songs: List<Song>,
+        onResult: ((removed: Int) -> Unit)? = null,
+    ) {
+        val entries = songs.mapNotNull { song ->
+            song.setVideoId?.takeIf { it.isNotBlank() }?.let { it to song.videoId }
+        }
+        if (entries.isEmpty()) {
+            onResult?.invoke(0)
+            return
+        }
+        if (!requireSignIn()) {
+            onResult?.invoke(0)
+            return
+        }
+        val playlistId = browseId.removePrefix("VL")
+        viewModelScope.launch {
+            val removedIds = HashSet<String>()
+            entries.chunked(50).forEach { chunk ->
+                YtMusicRepository.removeFromPlaylist(playlistId, chunk).onSuccess {
+                    chunk.forEach { (setVideoId, _) -> removedIds.add(setVideoId) }
+                }
+            }
+            if (removedIds.isNotEmpty()) {
+                libraryStale = true
+                _detailStack.value = _detailStack.value.map { page ->
+                    val current = (page.songs as? UiState.Success)?.data
+                    if (page.browseId != browseId || current == null) {
+                        page
+                    } else {
+                        page.copy(
+                            songs = UiState.Success(
+                                current.filterNot { it.setVideoId in removedIds },
+                            ),
+                        )
+                    }
+                }
+            }
+            onResult?.invoke(removedIds.size)
+        }
+    }
+
+    /**
      * Adds one of [DetailPage.suggestedSongs] to the playlist it was suggested
      * for: out of that section, and into the track list above it.
      *

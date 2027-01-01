@@ -86,7 +86,9 @@ import com.music.bitchord.ui.components.MessageState
 import com.music.bitchord.ui.components.PAGE_GUTTER
 import com.music.bitchord.ui.components.ROW_DIVIDER_INSET
 import com.music.bitchord.ui.components.SearchPlayingBars
+import com.music.bitchord.ui.components.SelectionCircleCheckbox
 import com.music.bitchord.ui.components.SongRow
+import com.music.bitchord.ui.components.SongSelectionState
 import com.music.bitchord.ui.components.longPressMenuClickable
 import com.music.bitchord.ui.components.rememberRemoteArtworkUrl
 import com.music.bitchord.ui.components.thumbnailBorder
@@ -268,13 +270,22 @@ internal fun LazyListScope.localFolderItems(
     onSongClick: (List<Song>, Int) -> Unit,
     onSongLongPress: (Song) -> Unit,
     onSongSwipe: (Song) -> Unit,
+    songSelection: SongSelectionState? = null,
+    songKeys: List<String> = emptyList(),
+    onSelectionHaptic: (() -> Unit)? = null,
 ) {
     val tabs = folder.tabs
     item(key = "folder-tabs") {
         SegmentedControl(
             options = tabs.map { it.label() },
             selectedIndex = tabs.indexOf(state.tab).coerceAtLeast(0),
-            onSelect = { state.tab = tabs[it] },
+            onSelect = {
+                val next = tabs[it]
+                if (next != LocalFolderTab.SONGS && songSelection?.active == true) {
+                    songSelection.clear()
+                }
+                state.tab = next
+            },
             modifier = Modifier.padding(start = PAGE_GUTTER, end = PAGE_GUTTER, bottom = 14.dp),
         )
     }
@@ -312,13 +323,31 @@ internal fun LazyListScope.localFolderItems(
         return
     }
 
-    // Downloads redefines the hold as "select", so the ⋮ has to carry the
+    val multiSelecting = songSelection?.active == true
+    val keyFor: (Int, Song) -> String = { index, song -> songKeys.getOrNull(index) ?: "id:${song.videoId}#$index" }
+
+    // Downloads / Cache redefines the hold as "select", so the ⋮ has to carry the
     // actions sheet itself or the page loses it.
     val songClick: (Int) -> Unit = { index ->
-        if (state.selecting) state.toggle(songs[index]) else onSongClick(songs, index)
+        when {
+            multiSelecting -> {
+                songSelection?.toggle(keyFor(index, songs[index]))
+                onSelectionHaptic?.invoke()
+            }
+            state.selecting -> state.toggle(songs[index])
+            else -> onSongClick(songs, index)
+        }
     }
-    val songHold: (Song) -> Unit = { song ->
-        if (folder.selectable) state.select(song) else onSongLongPress(song)
+    val songHold: (Int, Song) -> Unit = { index, song ->
+        when {
+            songSelection != null -> {
+                val key = keyFor(index, song)
+                if (songSelection.active) songSelection.toggle(key) else songSelection.startWith(key)
+                onSelectionHaptic?.invoke()
+            }
+            folder.selectable -> state.select(song)
+            else -> onSongLongPress(song)
+        }
     }
     val groupClick: (LocalGroup) -> Unit = { group ->
         if (state.selecting && group.type != BrowseType.OTHER) state.toggle(group) else folder.onOpenGroup(group)
@@ -332,21 +361,25 @@ internal fun LazyListScope.localFolderItems(
         LocalFolderTab.SONGS -> if (grid) {
             gridRows(songs.indices.toList(), columns, key = { "song-${songs[it].videoId}-$it" }) { index ->
                 val song = songs[index]
+                val checked = if (multiSelecting) songSelection?.isSelected(keyFor(index, song)) else null
                 SongGridCard(
                     song = song,
                     selected = song.videoId in state.selectedIds,
+                    selectionChecked = checked,
                     isCurrent = isCurrentRow(song),
                     isPlaying = isCurrentRow(song) && isPlaying,
                     palette = palette,
                     onClick = { songClick(index) },
-                    onLongPress = { songHold(song) },
+                    onLongPress = { songHold(index, song) },
                 )
             }
         } else {
             itemsIndexed(songs, key = { index, song -> "song-${song.videoId}-$index" }) { index, song ->
+                val checked = if (multiSelecting) songSelection?.isSelected(keyFor(index, song)) else null
                 SongRow(
                     song = song,
                     selected = song.videoId in state.selectedIds,
+                    selectionChecked = checked,
                     isCurrent = isCurrentRow(song),
                     isPlaying = isCurrentRow(song) && isPlaying,
                     searchPlayingStyle = true,
@@ -356,10 +389,10 @@ internal fun LazyListScope.localFolderItems(
                     // Every row here is on the device already.
                     downloadedTint = null,
                     onClick = { songClick(index) },
-                    onLongPress = { songHold(song) },
-                    onMore = { onSongLongPress(song) },
-                    onSwipeToQueue = { onSongSwipe(song) },
-                    trailing = folder.onDownload?.let { download ->
+                    onLongPress = { songHold(index, song) },
+                    onMore = if (multiSelecting) null else { { onSongLongPress(song) } },
+                    onSwipeToQueue = if (multiSelecting) null else { { onSongSwipe(song) } },
+                    trailing = if (multiSelecting) null else folder.onDownload?.let { download ->
                         { RowDownloadButton(song, palette) { download(listOf(song)) } }
                     },
                 )
@@ -500,11 +533,12 @@ private fun SongGridCard(
     palette: ArtworkPalette,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
+    selectionChecked: Boolean? = null,
 ) {
     Column(
         modifier = Modifier
             .clip(CARD_SHAPE)
-            .background(selectionFill(selected))
+            .background(selectionFill(selected || selectionChecked == true))
             .longPressMenuClickable(onClick = onClick, onLongClick = onLongPress)
             .padding(4.dp),
     ) {
@@ -533,6 +567,20 @@ private fun SongGridCard(
                     contentDescription = stringResource(R.string.now_playing),
                     tint = palette.accent,
                     modifier = Modifier.size(28.dp),
+                )
+            }
+            if (selectionChecked != null) {
+                SelectionCircleCheckbox(
+                    checked = selectionChecked,
+                    activeTint = palette.accent,
+                    uncheckedTint = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .background(
+                            color = if (selectionChecked) Color.Transparent else Color.Black.copy(alpha = 0.35f),
+                            shape = CircleShape,
+                        ),
                 )
             }
         }

@@ -10,6 +10,7 @@ import org.jetbrains.compose.resources.stringResource
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,6 +32,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import kotlinx.coroutines.delay
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -64,6 +66,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -324,6 +327,11 @@ fun SongRow(
     /** True while a Downloads row belongs to the current multi-selection. */
     selected: Boolean = false,
     /**
+     * Non-null while song multi-select mode is active: shows a leading circular
+     * checkbox and highlights the row when true.
+     */
+    selectionChecked: Boolean? = null,
+    /**
      * Leads the artist line with the tier the row's source offered — Lossless,
      * Hi-Res Lossless, Dolby Atmos, High quality — for lists where rows from
      * different catalogues sit side by side: the Addons search.
@@ -353,6 +361,7 @@ fun SongRow(
             activeTint = activeTint,
             searchPlayingStyle = searchPlayingStyle,
             selected = selected,
+            selectionChecked = selectionChecked,
             showSourceQuality = showSourceQuality,
             trailing = trailing,
         )
@@ -494,6 +503,7 @@ private fun SongRowContent(
     activeTint: Color = MaterialTheme.colorScheme.primary,
     searchPlayingStyle: Boolean = false,
     selected: Boolean = false,
+    selectionChecked: Boolean? = null,
     showSourceQuality: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
@@ -502,7 +512,7 @@ private fun SongRowContent(
         label = "song row title",
     )
     val activeBackground by animateColorAsState(
-        targetValue = if ((isCurrent && !searchPlayingStyle) || selected) activeTint.copy(alpha = 0.14f) else Color.Transparent,
+        targetValue = if ((isCurrent && !searchPlayingStyle) || selected || selectionChecked == true) activeTint.copy(alpha = 0.14f) else Color.Transparent,
         label = "song row background",
     )
     // A Spotify track still being matched to a YouTube Music song, or one that
@@ -523,6 +533,30 @@ private fun SongRowContent(
             .padding(horizontal = PAGE_GUTTER, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (selectionChecked != null) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .aspectRatio(1f)
+                    .clip(CircleShape)
+                    .background(if (selectionChecked) activeTint else Color.Transparent)
+                    .then(
+                        if (selectionChecked) Modifier
+                        else Modifier.border(1.75.dp, subtitleColor.copy(alpha = 0.65f), CircleShape),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selectionChecked) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = stringResource(Res.string.selected),
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+        }
         if (trackNumber != null) {
             // Centred between the screen edge and the title (see
             // [TRACK_NUMBER_WIDTH]). Same height as the artwork, so rows stay
@@ -602,7 +636,7 @@ private fun SongRowContent(
         if (downloadedTint != null) {
             DownloadedBadge(song.videoId, downloadedTint)
         }
-        if (selected) {
+        if (selected && selectionChecked == null) {
             Spacer(Modifier.width(8.dp))
             Icon(
                 Icons.Rounded.CheckCircle,

@@ -151,6 +151,8 @@ fun BrowseActionsMenu(
      */
     onRenameInSheet: (() -> Unit)? = null,
     startRenaming: Boolean = false,
+    /** Enters song multi-select mode on playlist / Liked / local pages. Null hides the row. */
+    onSelectSongs: (() -> Unit)? = null,
 ) {
     var renaming by remember { mutableStateOf(startRenaming) }
     var confirmingDelete by remember { mutableStateOf(false) }
@@ -174,6 +176,13 @@ fun BrowseActionsMenu(
                 .verticalScroll(rememberScrollState()),
         ) {
             if (!target.fromCard) {
+                onSelectSongs?.let {
+                    ActionRow(
+                        icon = SfIcons.Downloaded,
+                        label = stringResource(R.string.select_songs),
+                        onClick = it,
+                    )
+                }
                 onAddToPlaylists?.let {
                     ActionRow(
                         icon = SfIcons.AddToPlaylist,

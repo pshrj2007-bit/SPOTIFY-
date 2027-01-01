@@ -104,6 +104,29 @@ object LocalPlaylistStore {
         persist(updated)
     }
 
+    /** Removes one occurrence per entry in [songs] from the playlist at [browseId]. */
+    fun removeSongs(browseId: String, songs: Collection<Song>) {
+        if (songs.isEmpty()) return
+        val counts = HashMap<String, Int>()
+        songs.forEach { song -> counts[song.videoId] = (counts[song.videoId] ?: 0) + 1 }
+        val updated = _playlists.value.map { playlist ->
+            if (playlist.browseId != browseId) return@map playlist
+            val remaining = counts.toMutableMap()
+            val kept = playlist.songs.filter { song ->
+                val left = remaining[song.videoId] ?: 0
+                if (left > 0) {
+                    remaining[song.videoId] = left - 1
+                    false
+                } else {
+                    true
+                }
+            }
+            if (kept.size == playlist.songs.size) playlist else playlist.copy(songs = kept)
+        }
+        _playlists.value = updated
+        persist(updated)
+    }
+
     /** Puts [song] at the end of the playlist at [browseId], unless it is there already. */
     fun addSong(browseId: String, song: Song) {
         val target = getPlaylist(browseId)?.id ?: return
