@@ -3797,6 +3797,14 @@ private fun BitChordApp(
                                             )
                                         }
                                     },
+                                    yourPlaylists = yourPlaylistsForHome(localPlaylistItems, libraryState, signedIn),
+                                    yourPlaylistCovers = localPlaylistCoverMap(localPlaylists),
+                                    onYourPlaylistClick = onLibraryItemClick,
+                                    onYourPlaylistLongPress = onBrowseLongPress,
+                                    onYourPlaylistsShowAll = {
+                                        navigator.clear()
+                                        selectedTab = TAB_LIBRARY
+                                    },
                                 )
                                 TAB_EXPLORE -> selectedMoodGenre?.let { category ->
                                     MoodGenrePlaylistsScreen(
@@ -7383,3 +7391,41 @@ private fun homeSectionsFor(
         add(HomeSectionPref(HomeLayout.FIND_YOUR_MOOD, moodsTitle))
     }
 }.distinctBy { it.key }
+
+/**
+ * Playlists shown in Home's "Your Playlists" shelf: always includes local
+ * playlists from [com.music.bitchord.data.spotify.LocalPlaylistStore] and, when
+ * signed in, appends YouTube Music's Library Playlists shelf without duplicates.
+ * Kept outside [BitChordApp] to avoid growing that composable past the JVM limit.
+ */
+private fun yourPlaylistsForHome(
+    localPlaylistItems: List<ShelfItem>,
+    libraryState: UiState<com.music.bitchord.data.model.LibraryPage>,
+    signedIn: Boolean,
+): List<ShelfItem> {
+    if (!signedIn) return localPlaylistItems
+    val ytPlaylists = (libraryState as? UiState.Success)
+        ?.data
+        ?.shelves
+        ?.firstOrNull { it.title == YtMusicRepository.PLAYLISTS_SHELF }
+        ?.items
+        .orEmpty()
+    if (ytPlaylists.isEmpty()) return localPlaylistItems
+    if (localPlaylistItems.isEmpty()) return ytPlaylists
+    val seen = HashSet<String>()
+    return (localPlaylistItems + ytPlaylists).filter { item ->
+        val id = item.browseId
+        id == null || seen.add(id)
+    }
+}
+
+/** Up to 4 distinct cover URLs per local playlist for Home's 2×2 playlist collage. */
+private fun localPlaylistCoverMap(
+    playlists: List<com.music.bitchord.data.spotify.LocalPlaylist>,
+): Map<String, List<String>> = playlists.associate { playlist ->
+    playlist.browseId to playlist.songs
+        .mapNotNull { it.thumbnailUrl?.takeIf(String::isNotBlank) }
+        .distinct()
+        .take(4)
+}
+

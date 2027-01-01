@@ -210,6 +210,16 @@ fun HomeScreen(
      * Null for no cap, whatever the date.
      */
     onSantaCapTap: (() -> Unit)? = null,
+    /**
+     * Local / Library playlists shown directly below the mood chips and above
+     * Top Picks. Hidden cleanly when empty or when [onYourPlaylistClick] is null.
+     */
+    yourPlaylists: List<ShelfItem> = emptyList(),
+    /** Optional per-playlist cover URLs (up to 4) for drawing a 2×2 collage. */
+    yourPlaylistCovers: Map<String, List<String>> = emptyMap(),
+    onYourPlaylistClick: ((ShelfItem) -> Unit)? = null,
+    onYourPlaylistLongPress: ((ShelfItem) -> Unit)? = null,
+    onYourPlaylistsShowAll: (() -> Unit)? = null,
 ) {
     // Read once: the season does not turn over while Home is on screen.
     val holiday = remember { isHolidaySeason() }
@@ -277,6 +287,17 @@ fun HomeScreen(
             if (onChipSelect != null && chips.isNotEmpty()) {
                 item(key = "home-chips") {
                     HomeChipRow(chips, selectedChip, onChipSelect)
+                }
+            }
+            if (yourPlaylists.isNotEmpty() && onYourPlaylistClick != null && !chipFeed) {
+                item(key = "your-playlists") {
+                    YourPlaylistsShelf(
+                        playlists = yourPlaylists,
+                        coversByBrowseId = yourPlaylistCovers,
+                        onItemClick = onYourPlaylistClick,
+                        onItemLongPress = onYourPlaylistLongPress,
+                        onSeeAll = onYourPlaylistsShowAll,
+                    )
                 }
             }
             // Speed dial leads Home once the feed lands (see
@@ -1406,3 +1427,156 @@ internal fun ShelfCard(
         )
     }
 }
+
+/**
+ * Home's "Your Playlists" row: mirrors [TopPicksShelf]'s large section heading
+ * with an optional "See all" action to jump straight to the Library tab, and
+ * scrolls sideways through rounded-square playlist cards (2×2 collage when four
+ * distinct covers are available, single cover otherwise, or a music-note tile).
+ */
+@Composable
+private fun YourPlaylistsShelf(
+    playlists: List<ShelfItem>,
+    coversByBrowseId: Map<String, List<String>>,
+    onItemClick: (ShelfItem) -> Unit,
+    onItemLongPress: ((ShelfItem) -> Unit)?,
+    onSeeAll: (() -> Unit)?,
+) {
+    val cardKeys = remember(playlists) { shelfCardKeys(playlists) }
+    Column(Modifier.padding(bottom = 26.dp)) {
+        Row(
+            modifier = Modifier
+                .padding(horizontal = PAGE_GUTTER, vertical = 10.dp)
+                .fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(Res.string.your_playlists),
+                style = largeSectionTitleStyle(),
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (onSeeAll != null) {
+                Text(
+                    text = stringResource(Res.string.see_all),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clickable(onClick = onSeeAll)
+                        .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
+                )
+            }
+        }
+        ShelfRow(
+            contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            items(playlists.size, key = { cardKeys[it] }) { index ->
+                val item = playlists[index]
+                YourPlaylistCard(
+                    item = item,
+                    collageUrls = item.browseId?.let { coversByBrowseId[it] }.orEmpty(),
+                    onClick = { onItemClick(item) },
+                    onLongPress = onItemLongPress?.let { { it(item) } },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun YourPlaylistCard(
+    item: ShelfItem,
+    collageUrls: List<String>,
+    onClick: () -> Unit,
+    onLongPress: (() -> Unit)?,
+    modifier: Modifier = Modifier.width(SHELF_CARD_WIDTH),
+) {
+    val shape = RoundedCornerShape(12.dp)
+    val singleCover = item.thumbnailUrl?.takeIf { it.isNotBlank() } ?: collageUrls.firstOrNull()
+    Column(
+        modifier = modifier
+            .longPressMenuClickable(onClick = onClick, onLongClick = onLongPress)
+            .contextClick(onLongPress),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(shape)
+                .thumbnailBorder(shape)
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                collageUrls.size >= 4 -> {
+                    Column(Modifier.fillMaxSize()) {
+                        Row(Modifier.weight(1f).fillMaxWidth()) {
+                            AsyncImage(
+                                model = collageUrls[0].artworkAt(CARD_ART_PX),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.weight(1f).fillMaxSize(),
+                            )
+                            AsyncImage(
+                                model = collageUrls[1].artworkAt(CARD_ART_PX),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.weight(1f).fillMaxSize(),
+                            )
+                        }
+                        Row(Modifier.weight(1f).fillMaxWidth()) {
+                            AsyncImage(
+                                model = collageUrls[2].artworkAt(CARD_ART_PX),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.weight(1f).fillMaxSize(),
+                            )
+                            AsyncImage(
+                                model = collageUrls[3].artworkAt(CARD_ART_PX),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.weight(1f).fillMaxSize(),
+                            )
+                        }
+                    }
+                }
+                !singleCover.isNullOrBlank() -> {
+                    AsyncImage(
+                        model = singleCover.artworkAt(CARD_ART_PX),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                else -> {
+                    Icon(
+                        imageVector = BitChordIcons.MusicNote,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(36.dp),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = item.title,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = localizeCardSubtitle(item.subtitle),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
