@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">BitChord</string>
+    <string name="app_name">Apple Music</string>
     <string name="playback_channel_name">Now playing</string>
     <string name="download_channel_name">Downloads</string>
     <string name="download_channel_description">Songs being saved to your Music folder</string>
@@ -1655,4 +1655,28 @@
     <string name="connect_footer">Works on the same Wi-Fi or Ethernet network, on this phone\'s hotspot, and over USB tethering. A paired PC reconnects by itself, even after a restart or an IP address change.</string>
     <string name="connect_download_pc">Download BitChord for PC</string>
     <string name="connect_download_pc_subtitle">The desktop app, free on GitHub</string>
+    <!-- Song multi-select (Library, Downloads, Liked, Playlists) -->
+    <string name="select_songs">Select</string>
+    <string name="deselect_all">Deselect all</string>
+    <string name="remove_action">Remove</string>
+    <string name="selection_remove_downloads">Remove downloads</string>
+    <string name="selection_remove_from_playlist">Remove from playlist</string>
+    <plurals name="remove_downloads_confirm_title">
+        <item quantity="one">Remove %1$d download?</item>
+        <item quantity="other">Remove %1$d downloads?</item>
+    </plurals>
+    <string name="remove_downloads_confirm_message">These songs will be removed from your device downloads.</string>
+    <plurals name="remove_playlist_songs_confirm_title">
+        <item quantity="one">Remove %1$d song?</item>
+        <item quantity="other">Remove %1$d songs?</item>
+    </plurals>
+    <string name="remove_playlist_songs_confirm_message">These songs will be removed from this playlist.</string>
+    <plurals name="songs_removed_from_playlist">
+        <item quantity="one">Removed %1$d song from playlist</item>
+        <item quantity="other">Removed %1$d songs from playlist</item>
+    </plurals>
+    <plurals name="downloads_removed_notice">
+        <item quantity="one">Removed %1$d download</item>
+        <item quantity="other">Removed %1$d downloads</item>
+    </plurals>
 </resources>

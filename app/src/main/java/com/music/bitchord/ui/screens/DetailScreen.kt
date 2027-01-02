@@ -70,6 +70,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -170,6 +171,8 @@ import com.music.bitchord.ui.components.RowMoreButton
 import com.music.bitchord.ui.components.ROW_DIVIDER_INSET
 import com.music.bitchord.ui.components.SHELF_CARD_WIDTH
 import com.music.bitchord.ui.components.SongRow
+import com.music.bitchord.ui.components.SongSelectionState
+import com.music.bitchord.ui.components.songSelectionKeys
 import com.music.bitchord.ui.components.SearchPlayingBars
 import com.music.bitchord.ui.components.libraryGrid
 import com.music.bitchord.ui.components.lightweightLiquidGlass
@@ -370,6 +373,11 @@ fun DetailScreen(
      * [ArtworkPalette] so it reads as this page rather than a sheet over it.
      */
     reorder: (@Composable (ArtworkPalette) -> Unit)? = null,
+    /**
+     * Set on song lists that support multi-select (Local Music, Downloads,
+     * Liked/Favorites, and Playlists). Long-pressing a song row enters selection mode.
+     */
+    songSelection: SongSelectionState? = null,
 ) {
     val rawSongs = (page.songs as? UiState.Success)?.data.orEmpty()
     // A folder keeps its own sort — the one its top bar menu sets — rather
@@ -484,6 +492,22 @@ fun DetailScreen(
         emptyList()
     }
     BackHandler(enabled = folderState?.selecting == true) { folderState?.clear() }
+
+    val selectionHaptics = rememberHaptics()
+    val songKeys = remember(songs) { songSelectionKeys(songs) }
+    val validSelectionKeys = remember(songKeys) { songKeys.toSet() }
+    val visibleSelectionKeys = remember(matches, songKeys) { matches.map { songKeys[it.index] } }
+    if (songSelection != null && page.songs is UiState.Success) {
+        SideEffect {
+            val showingSongs = folderState == null || folderState.tab == LocalFolderTab.SONGS
+            if (showingSongs) {
+                songSelection.updateVisible(queue, visibleSelectionKeys, validSelectionKeys)
+            } else {
+                songSelection.updateVisible(emptyList(), emptyList(), validSelectionKeys)
+            }
+        }
+    }
+    BackHandler(enabled = songSelection?.active == true) { songSelection?.clear() }
 
     // What marks a row as already downloaded, tinted from the sleeve like the
     // rest of the page. Null on any page that is itself a reading of this
@@ -730,6 +754,9 @@ fun DetailScreen(
                         onSongClick = onSongClick,
                         onSongLongPress = onSongLongPress,
                         onSongSwipe = onSongSwipe,
+                        songSelection = songSelection,
+                        songKeys = visibleSelectionKeys,
+                        onSelectionHaptic = { selectionHaptics.play(Haptic.Select) },
                     )
                 } else if (isArtist) {
                     // An artist's full song list would bury the album shelves, so
@@ -775,6 +802,7 @@ fun DetailScreen(
                     // numbers those rows instead, and so does this.
                     val numbered = page.type == BrowseType.ALBUM
                     val isCurrentRow = playingRowMatcher(matches.map { it.value }, currentSong)
+                    val multiSelecting = songSelection?.active == true
                     if (matches.isEmpty() && state.data.isNotEmpty()) {
                         item(key = "no-matches") {
                             MessageState(stringResource(R.string.nothing_matches, query))
@@ -786,6 +814,8 @@ fun DetailScreen(
                     ) { position, entry ->
                         val song = entry.value
                         val isCurrent = isCurrentRow(song)
+                        val rowKey = songKeys[entry.index]
+                        val checked = if (multiSelecting) songSelection?.isSelected(rowKey) else null
                         SongRow(
                             song = if (numbered) {
                                 song
@@ -793,10 +823,23 @@ fun DetailScreen(
                                 song.copy(thumbnailUrl = song.thumbnailUrl ?: page.thumbnailUrl)
                             },
                             onClick = {
-                                onSongClick(queue, position)
+                                if (multiSelecting) {
+                                    songSelection?.toggle(rowKey)
+                                    selectionHaptics.play(Haptic.Select)
+                                } else {
+                                    onSongClick(queue, position)
+                                }
                             },
-                            onLongPress = { onSongLongPress(song) },
-                            onSwipeToQueue = { onSongSwipe(song) },
+                            onLongPress = {
+                                if (songSelection != null) {
+                                    if (songSelection.active) songSelection.toggle(rowKey) else songSelection.startWith(rowKey)
+                                    selectionHaptics.play(Haptic.Select)
+                                } else {
+                                    onSongLongPress(song)
+                                }
+                            },
+                            onMore = if (multiSelecting) null else { { onSongLongPress(song) } },
+                            onSwipeToQueue = if (multiSelecting) null else { { onSongSwipe(song) } },
                             rowBackground = Color.Transparent,
                             // The track's place on the release, not its place in
                             // what the filter — or a sort — left standing.
@@ -807,6 +850,7 @@ fun DetailScreen(
                             isPlaying = isCurrent && isPlaying,
                             activeTint = palette.accent,
                             searchPlayingStyle = true,
+                            selectionChecked = checked,
                         )
                         if (position < matches.lastIndex) {
                             HorizontalDivider(

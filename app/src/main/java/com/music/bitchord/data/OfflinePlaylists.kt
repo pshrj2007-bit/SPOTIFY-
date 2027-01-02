@@ -155,6 +155,16 @@ object OfflinePlaylists {
         }
     }
 
+    /** Removes all matching [songs] from the offline playlist at [browseId] in one update. */
+    fun removeAll(browseId: String, songs: Collection<Song>) {
+        val id = browseId.removePrefix(PREFIX)
+        val keys = songs.mapNotNullTo(HashSet()) { it.localUri }
+        if (keys.isEmpty()) return
+        mutate { list ->
+            list.map { if (it.id == id) it.copy(songs = it.songs.filterNot { s -> s.localUri in keys }) else it }
+        }
+    }
+
     /** Liked is the app's, not the user's: it can't be renamed or deleted. */
     fun rename(browseId: String, title: String) {
         val id = browseId.removePrefix(PREFIX)

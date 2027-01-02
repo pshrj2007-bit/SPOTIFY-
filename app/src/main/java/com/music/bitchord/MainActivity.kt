@@ -144,6 +144,7 @@ import com.music.bitchord.data.NerdStats
 import com.music.bitchord.data.TrackLog
 import com.music.bitchord.data.innertube.InnertubeParser
 import com.music.bitchord.data.model.BrowseType
+import com.music.bitchord.data.model.DetailPage
 import com.music.bitchord.data.model.HomeLayout
 import com.music.bitchord.data.model.HomeSectionPref
 import com.music.bitchord.data.model.HomeShelf
@@ -271,6 +272,10 @@ import com.music.bitchord.ui.components.MenuAnchor
 import com.music.bitchord.ui.components.menuAnchor
 import com.music.bitchord.ui.components.IosMenuPopover
 import com.music.bitchord.ui.components.SongActionsMenu
+import com.music.bitchord.ui.components.SongSelectionBottomBar
+import com.music.bitchord.ui.components.SongSelectionState
+import com.music.bitchord.ui.components.SongSelectionTopBar
+import com.music.bitchord.ui.icons.SfIcons
 import com.music.bitchord.ui.components.HeldContextMenu
 import com.music.bitchord.ui.components.HeldItem
 import androidx.media3.session.MediaController
@@ -1398,10 +1403,21 @@ private fun BitChordApp(
     // A device folder's tab and selection, kept the same way and for the same
     // reason: an album opened from the folder replaces its page until Back.
     val localFolderStates = remember { mutableMapOf<String, LocalFolderState>() }
+    val songSelectionStates = remember { mutableMapOf<String, SongSelectionState>() }
+    var pendingBulkRemove by remember { mutableStateOf<PendingBulkRemove?>(null) }
+    val activeSongSelection = if (route == null) topDetail?.browseId?.let { songSelectionStates[it] } else null
     LaunchedEffect(detailStack.map { it.browseId }) {
         val open = detailStack.mapTo(HashSet()) { it.browseId }
         detailListStates.keys.retainAll(open)
         localFolderStates.keys.retainAll(open)
+        songSelectionStates.keys.retainAll(open)
+    }
+    LaunchedEffect(topDetail?.browseId, route) {
+        val currentId = if (route == null) topDetail?.browseId else null
+        songSelectionStates.forEach { (id, state) ->
+            if (id != currentId && state.active) state.clear()
+        }
+        if (pendingBulkRemove?.browseId != currentId) pendingBulkRemove = null
     }
     // Each pushed page's saved state (see the page switcher below), held while
     // the page is on the stack and dropped as it leaves it, so the next visit
@@ -3079,7 +3095,11 @@ private fun BitChordApp(
     val canGoBack = navigator.entries.isNotEmpty() || detailStack.isNotEmpty() ||
         selectedMoodGenre != null || selectedTab != TAB_HOME
     val goBack: () -> Unit = {
-        if (!navigator.pop() && !viewModel.closeMoodGenre()) selectedTab = TAB_HOME
+        if (activeSongSelection?.active == true) {
+            activeSongSelection.clear()
+        } else if (!navigator.pop() && !viewModel.closeMoodGenre()) {
+            selectedTab = TAB_HOME
+        }
     }
 
     Box(
@@ -3483,7 +3503,7 @@ private fun BitChordApp(
                                         sort = folderSortOf(page.browseId),
                                         viewType = folderViewTypeOf(page.browseId),
                                         collections = downloadCollections,
-                                        selectable = isDownloads || isCache,
+                                        selectable = isCache,
                                         onOpenGroup = viewModel::openLocalGroup,
                                         onGroupLongPress = { group ->
                                             openBrowseMenu(
@@ -3671,6 +3691,11 @@ private fun BitChordApp(
                                     songSort = songSort,
                                     folder = folder,
                                     contentPadding = listPadding,
+                                    songSelection = if (page.supportsSongMultiSelect() && reordering == null) {
+                                        songSelectionStates.getOrPut(page.browseId) { SongSelectionState() }
+                                    } else {
+                                        null
+                                    },
                                     reorder = if (reordering != null) {
                                         { palette ->
                                             ReorderPlaylistPage(
@@ -3771,6 +3796,41 @@ private fun BitChordApp(
                                                 ),
                                             )
                                         }
+                                    },
+                                    yourPlaylists = offlinePlaylistShelfItems(offlinePlaylistGroups),
+                                    yourPlaylistCovers = offlinePlaylistCoverMap(offlinePlaylists),
+                                    onYourPlaylistClick = { item ->
+                                        offlinePlaylistGroups
+                                            .firstOrNull { it.browseId == item.browseId }
+                                            ?.let(viewModel::openLocalGroup)
+                                    },
+                                    onYourPlaylistLongPress = { item ->
+                                        offlinePlaylistGroups
+                                            .firstOrNull { it.browseId == item.browseId }
+                                            ?.let { group ->
+                                                openBrowseMenu(
+                                                    BrowseTarget(
+                                                        browseId = group.browseId,
+                                                        title = group.title,
+                                                        subtitle = group.subtitle,
+                                                        thumbnailUrl = group.thumbnailUrl,
+                                                        type = group.type,
+                                                        songs = group.songs,
+                                                        downloadId = group.downloadId,
+                                                    ),
+                                                )
+                                            }
+                                    },
+                                    onYourPlaylistsShowAll = {
+                                        if (!LocalMediaRepository.hasStoragePermission(context)) {
+                                            mediaPermissionLauncher.launch(mediaPermission)
+                                        }
+                                        viewModel.openDetail(
+                                            browseId = "local:all",
+                                            title = context.getString(R.string.local_music),
+                                            subtitle = context.getString(R.string.audio_files_on_device),
+                                        )
+                                        localFolderStates.getOrPut("local:all") { LocalFolderState() }.tab = LocalFolderTab.PLAYLISTS
                                     },
                                 )
                                 TAB_EXPLORE -> selectedMoodGenre?.let { category ->
@@ -4144,7 +4204,13 @@ private fun BitChordApp(
                         )
                     }
 
-                    FrostedTopBar(
+                    if (activeSongSelection?.active == true) {
+                        SongSelectionTopBar(
+                            selection = activeSongSelection,
+                            hazeState = hazeState,
+                            modifier = Modifier.align(Alignment.TopCenter),
+                        )
+                    } else FrostedTopBar(
                         title = when (route) {
                             AppRoute.Spotify -> stringResource(R.string.spotify)
                             AppRoute.Downloads -> stringResource(R.string.downloads)
@@ -4537,7 +4603,95 @@ private fun BitChordApp(
                     }
 
                     val miniArtwork = rememberMiniAutoMixArtwork(player.song, player.queue, player.queueIndex)
-                    if (glassActive) Column(
+                    if (activeSongSelection?.active == true) Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .onSizeChanged { floatingBarsHeight.intValue = it.height },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        QueueActionNoticeHost(queueNotice)
+                        val activePage = detail?.takeIf { route == null }
+                        val removeKind = when {
+                            activePage == null -> null
+                            activePage.browseId == "local:downloads" -> BulkRemoveKind.DOWNLOADS
+                            viewModel.editablePlaylist(activePage.browseId) != null -> BulkRemoveKind.YOUTUBE_PLAYLIST
+                            OfflinePlaylists.get(activePage.browseId)?.takeUnless { it.isLiked } != null -> BulkRemoveKind.OFFLINE_PLAYLIST
+                            localPlaylists.any { it.browseId == activePage.browseId } -> BulkRemoveKind.LOCAL_PLAYLIST
+                            else -> null
+                        }
+                        SongSelectionBottomBar(
+                            selection = activeSongSelection,
+                            hazeState = hazeState,
+                            removeLabel = when (removeKind) {
+                                BulkRemoveKind.DOWNLOADS -> stringResource(R.string.selection_remove_downloads)
+                                BulkRemoveKind.YOUTUBE_PLAYLIST,
+                                BulkRemoveKind.OFFLINE_PLAYLIST,
+                                BulkRemoveKind.LOCAL_PLAYLIST,
+                                -> stringResource(R.string.selection_remove_from_playlist)
+                                null -> null
+                            },
+                            removeIcon = if (removeKind == BulkRemoveKind.DOWNLOADS) {
+                                SfIcons.Trash
+                            } else {
+                                SfIcons.RemoveFromPlaylist
+                            },
+                            onAddToPlaylist = {
+                                val chosen = activeSongSelection.selectedSongs()
+                                if (chosen.isNotEmpty() && !activeSongSelection.busy) {
+                                    val gen = activeSongSelection.generation
+                                    activeSongSelection.busy = true
+                                    scope.launch {
+                                        try {
+                                            val completed = performQueueBulkAction(chosen, QueueBulkAction.PLAYLIST)
+                                            if (completed && activeSongSelection.generation == gen) {
+                                                activeSongSelection.clear()
+                                            }
+                                        } finally {
+                                            if (activeSongSelection.generation == gen) {
+                                                activeSongSelection.busy = false
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            onPlayNext = {
+                                val chosen = activeSongSelection.selectedSongs()
+                                if (chosen.isNotEmpty()) {
+                                    playSongsNext(chosen)
+                                    activeSongSelection.clear()
+                                }
+                            },
+                            onAddToQueue = {
+                                val chosen = activeSongSelection.selectedSongs()
+                                if (chosen.isNotEmpty()) {
+                                    addSongsToQueue(chosen)
+                                    activeSongSelection.clear()
+                                }
+                            },
+                            onRemove = if (removeKind != null && activePage != null) {
+                                {
+                                    val chosen = activeSongSelection.selectedSongs()
+                                    val eligible = if (removeKind == BulkRemoveKind.YOUTUBE_PLAYLIST) {
+                                        chosen.filter { !it.setVideoId.isNullOrBlank() }
+                                    } else {
+                                        chosen
+                                    }
+                                    if (eligible.isNotEmpty()) {
+                                        pendingBulkRemove = PendingBulkRemove(
+                                            browseId = activePage.browseId,
+                                            kind = removeKind,
+                                            songs = eligible,
+                                            selection = activeSongSelection,
+                                        )
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                            reduceAnimation = reducePlayerMotion,
+                        )
+                    } else if (glassActive) Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .widthIn(max = FLOATING_BAR_MAX_WIDTH)
@@ -5766,6 +5920,7 @@ private fun BitChordApp(
                             )
                         }
                         detailSearching = false
+                        songSelectionStates[p.browseId]?.clear()
                         reorderTarget = p
                         reorderEntries = UiState.Loading
                         reorderSaving = false
@@ -5803,6 +5958,14 @@ private fun BitChordApp(
                         scope.launch { Downloads.deleteCollection(context, id) }
                     }
                 },
+                onSelectSongs = detail
+                    ?.takeIf { !target.fromCard && it.browseId == target.browseId && it.supportsSongMultiSelect() && target.songs.isNotEmpty() }
+                    ?.let { page ->
+                        {
+                            browseActions = null
+                            songSelectionStates.getOrPut(page.browseId) { SongSelectionState() }.start()
+                        }
+                    },
             )
         }
         // In a recompose scope of its own, as the track menu's is.
@@ -6049,7 +6212,109 @@ private fun BitChordApp(
                     else AppSettings.setLocalMusicViewType(next)
                     folderMenuOpen = false
                 },
+                onSelectSongs = detail
+                    ?.takeIf {
+                        it.browseId == menuFolder &&
+                            it.supportsSongMultiSelect() &&
+                            (it.songs as? UiState.Success)?.data?.isNotEmpty() == true
+                    }
+                    ?.let { page ->
+                        {
+                            folderMenuOpen = false
+                            localFolderStates.getOrPut(page.browseId) { LocalFolderState() }.tab = LocalFolderTab.SONGS
+                            songSelectionStates.getOrPut(page.browseId) { SongSelectionState() }.start()
+                        }
+                    },
                 onDismiss = { folderMenuOpen = false },
+            )
+        }
+
+        pendingBulkRemove?.let { pending ->
+            BackHandler { pendingBulkRemove = null }
+            val count = pending.songs.size
+            val isDownloads = pending.kind == BulkRemoveKind.DOWNLOADS
+            ConfirmationAlert(
+                hazeState = hazeState,
+                title = context.resources.getQuantityString(
+                    if (isDownloads) R.plurals.remove_downloads_confirm_title
+                    else R.plurals.remove_playlist_songs_confirm_title,
+                    count,
+                    count,
+                ),
+                description = stringResource(
+                    if (isDownloads) R.string.remove_downloads_confirm_message
+                    else R.string.remove_playlist_songs_confirm_message,
+                ),
+                confirmLabel = stringResource(R.string.remove_action),
+                onConfirm = {
+                    pendingBulkRemove = null
+                    when (pending.kind) {
+                        BulkRemoveKind.DOWNLOADS -> {
+                            val ids = pending.songs.map { it.videoId }.distinct()
+                            pending.selection.busy = true
+                            scope.launch {
+                                try {
+                                    ids.forEach { id -> Downloads.delete(context, id) }
+                                    showQueueNotice(
+                                        context.resources.getQuantityString(
+                                            R.plurals.downloads_removed_notice,
+                                            ids.size,
+                                            ids.size,
+                                        ),
+                                    )
+                                    pending.selection.clear()
+                                } finally {
+                                    pending.selection.busy = false
+                                }
+                            }
+                        }
+                        BulkRemoveKind.YOUTUBE_PLAYLIST -> {
+                            pending.selection.busy = true
+                            viewModel.removeSongsFromPlaylist(pending.browseId, pending.songs) { removed ->
+                                pending.selection.busy = false
+                                if (removed > 0) {
+                                    showQueueNotice(
+                                        context.resources.getQuantityString(
+                                            R.plurals.songs_removed_from_playlist,
+                                            removed,
+                                            removed,
+                                        ),
+                                    )
+                                    pending.selection.clear()
+                                } else {
+                                    showQueueNotice(context.getString(R.string.failed))
+                                }
+                            }
+                        }
+                        BulkRemoveKind.OFFLINE_PLAYLIST -> {
+                            OfflinePlaylists.removeAll(pending.browseId, pending.songs)
+                            showQueueNotice(
+                                context.resources.getQuantityString(
+                                    R.plurals.songs_removed_from_playlist,
+                                    count,
+                                    count,
+                                ),
+                            )
+                            pending.selection.clear()
+                        }
+                        BulkRemoveKind.LOCAL_PLAYLIST -> {
+                            com.music.bitchord.data.spotify.LocalPlaylistStore.removeSongs(
+                                pending.browseId,
+                                pending.songs,
+                            )
+                            viewModel.reloadLocalDetail(pending.browseId)
+                            showQueueNotice(
+                                context.resources.getQuantityString(
+                                    R.plurals.songs_removed_from_playlist,
+                                    count,
+                                    count,
+                                ),
+                            )
+                            pending.selection.clear()
+                        }
+                    }
+                },
+                onDismiss = { pendingBulkRemove = null },
             )
         }
 
@@ -6590,8 +6855,22 @@ private fun FrostedFolderMenu(
     onSort: (LocalMusicSort) -> Unit,
     onToggleViewType: () -> Unit,
     onDismiss: () -> Unit,
+    onSelectSongs: (() -> Unit)? = null,
 ) {
     FrostedMenuPanel(hazeState = hazeState, onDismiss = onDismiss) {
+        onSelectSongs?.let { selectSongs ->
+            FrostedMenuRow(
+                label = stringResource(R.string.select_songs),
+                checked = false,
+                onClick = selectSongs,
+                icon = SfIcons.Downloaded,
+            )
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 4.dp),
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            )
+        }
         val grid = viewType == LibraryViewType.GRID
         FrostedMenuRow(
             label = stringResource(if (grid) R.string.switch_to_list_view else R.string.switch_to_grid_view),
@@ -6719,6 +6998,35 @@ private fun String?.isDeviceFolder(): Boolean =
     this != null && startsWith("local:") &&
         !startsWith(Downloads.PLAYLIST_PREFIX) && !startsWith(LocalGroups.PREFIX) &&
         !startsWith(OfflinePlaylists.PREFIX)
+
+private enum class BulkRemoveKind {
+    DOWNLOADS,
+    YOUTUBE_PLAYLIST,
+    OFFLINE_PLAYLIST,
+    LOCAL_PLAYLIST,
+}
+
+private data class PendingBulkRemove(
+    val browseId: String,
+    val kind: BulkRemoveKind,
+    val songs: List<Song>,
+    val selection: SongSelectionState,
+)
+
+/**
+ * Song lists that support the unified multi-select mode: Local Music (and its
+ * sub-pages), Downloads (and its sub-pages), Liked/Favorites, and Playlists.
+ */
+private fun DetailPage.supportsSongMultiSelect(): Boolean =
+    type == BrowseType.PLAYLIST ||
+        browseId == "local:all" ||
+        browseId == "local:downloads" ||
+        browseId == "VLLM" ||
+        browseId == "LM" ||
+        OfflinePlaylists.isOfflinePlaylist(browseId) ||
+        LocalGroups.folderOf(browseId) == "local:all" ||
+        LocalGroups.folderOf(browseId) == "local:downloads" ||
+        browseId.startsWith("local:playlist:")
 
 /**
  * Whether [videoId] is the track playing, and is known to be playing YouTube's
@@ -7110,3 +7418,42 @@ private fun homeSectionsFor(
         add(HomeSectionPref(HomeLayout.FIND_YOUR_MOOD, moodsTitle))
     }
 }.distinctBy { it.key }
+
+/**
+ * On-device playlists shown in Home's "Your Playlists" shelf — the exact same
+ * [OfflinePlaylists] list displayed in Local music → Playlists (`Liked songs`
+ * first, then custom playlists). Works signed out and stays in sync whenever a
+ * playlist is created, renamed, edited, or deleted. Kept outside [BitChordApp]
+ * to avoid growing that composable past the JVM limit.
+ */
+@Composable
+private fun offlinePlaylistShelfItems(
+    groups: List<com.music.bitchord.data.LocalGroup>,
+): List<ShelfItem> = groups.map { group ->
+    ShelfItem(
+        title = group.title,
+        subtitle = androidx.compose.ui.res.pluralStringResource(
+            R.plurals.song_count_plural,
+            group.songs.size,
+            group.songs.size,
+        ),
+        thumbnailUrl = group.thumbnailUrl,
+        videoId = null,
+        browseId = group.browseId,
+    )
+}
+
+/** Up to 4 distinct cover URLs per custom offline playlist for Home's 2×2 collage. */
+private fun offlinePlaylistCoverMap(
+    playlists: List<com.music.bitchord.data.OfflinePlaylist>,
+): Map<String, List<String>> = playlists.associate { playlist ->
+    playlist.browseId to if (playlist.isLiked) {
+        emptyList()
+    } else {
+        playlist.songs
+            .mapNotNull { it.thumbnailUrl?.takeIf(String::isNotBlank) }
+            .distinct()
+            .take(4)
+    }
+}
+

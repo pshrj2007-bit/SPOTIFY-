@@ -1,19 +1,66 @@
-name: Build BitChord Debug APK
+name: Build BitChord Slim arm64 APK
+
 on:
+  push:
+    branches: [feat/library-multi-select]
   workflow_dispatch:
 
+concurrency:
+  group: build-slim-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
+  build-arm64-slim:
+    name: Build arm64-v8a shrunk APK
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '17'
+
       - uses: gradle/actions/setup-gradle@v4
-      - run: chmod +x gradlew && ./gradlew :app:assembleDebug
-      - uses: actions/upload-artifact@v4
+
+      - name: Generate debug signing keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore bitchord-ci-debug.jks \
+            -storetype PKCS12 \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+          {
+            echo "storeFile=bitchord-ci-debug.jks"
+            echo "storePassword=android"
+            echo "keyAlias=androiddebugkey"
+            echo "keyPassword=android"
+          } > keystore.properties
+
+      - name: Build shrunk arm64-v8a dev release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDevRelease -Pbitchord.bundleWear=false
+
+      - name: Verify single arm64-v8a APK
+        run: |
+          mapfile -t apks < <(find app/build/outputs/apk/dev/release -maxdepth 1 -name '*arm64-v8a*.apk' ! -name '*-unsigned.apk')
+          if [ "${#apks[@]}" -ne 1 ]; then
+            echo "Expected exactly 1 signed arm64-v8a APK, found ${#apks[@]}:"
+            ls -lh app/build/outputs/apk/dev/release/
+            exit 1
+          fi
+          ls -lh "${apks[0]}"
+
+      - name: Upload arm64-v8a slim APK
+        uses: actions/upload-artifact@v4
         with:
-          name: bitchord-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: bitchord-arm64-slim
+          path: app/build/outputs/apk/dev/release/*arm64-v8a*.apk
+          if-no-files-found: error
