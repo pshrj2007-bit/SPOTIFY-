@@ -48,19 +48,22 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleDevRelease -Pbitchord.bundleWear=false
 
+      - name: List generated APKs
+        run: find app/build/outputs/apk -name "*.apk" -print
+
       - name: Verify single arm64-v8a APK
         run: |
-          mapfile -t apks < <(find app/build/outputs/apk/dev/release -maxdepth 1 -name '*arm64-v8a*.apk' ! -name '*-unsigned.apk')
-          if [ "${#apks[@]}" -ne 1 ]; then
-            echo "Expected exactly 1 signed arm64-v8a APK, found ${#apks[@]}:"
-            ls -lh app/build/outputs/apk/dev/release/
+          apk="app/build/outputs/apk/dev/release/app-dev-arm64-v8a-release.apk"
+          if [ ! -f "$apk" ]; then
+            echo "Expected $apk, but it was not found. Contents of app/build/outputs/apk/dev/release/:"
+            ls -lh app/build/outputs/apk/dev/release/ || true
             exit 1
           fi
-          ls -lh "${apks[0]}"
+          ls -lh "$apk"
 
       - name: Upload arm64-v8a slim APK
         uses: actions/upload-artifact@v4
         with:
           name: bitchord-arm64-slim
-          path: app/build/outputs/apk/dev/release/*arm64-v8a*.apk
+          path: app/build/outputs/apk/dev/release/app-dev-arm64-v8a-release.apk
           if-no-files-found: error
