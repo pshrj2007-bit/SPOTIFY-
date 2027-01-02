@@ -3797,13 +3797,40 @@ private fun BitChordApp(
                                             )
                                         }
                                     },
-                                    yourPlaylists = yourPlaylistsForHome(localPlaylistItems, libraryState, signedIn),
-                                    yourPlaylistCovers = localPlaylistCoverMap(localPlaylists),
-                                    onYourPlaylistClick = onLibraryItemClick,
-                                    onYourPlaylistLongPress = onBrowseLongPress,
+                                    yourPlaylists = offlinePlaylistShelfItems(offlinePlaylistGroups),
+                                    yourPlaylistCovers = offlinePlaylistCoverMap(offlinePlaylists),
+                                    onYourPlaylistClick = { item ->
+                                        offlinePlaylistGroups
+                                            .firstOrNull { it.browseId == item.browseId }
+                                            ?.let(viewModel::openLocalGroup)
+                                    },
+                                    onYourPlaylistLongPress = { item ->
+                                        offlinePlaylistGroups
+                                            .firstOrNull { it.browseId == item.browseId }
+                                            ?.let { group ->
+                                                openBrowseMenu(
+                                                    BrowseTarget(
+                                                        browseId = group.browseId,
+                                                        title = group.title,
+                                                        subtitle = group.subtitle,
+                                                        thumbnailUrl = group.thumbnailUrl,
+                                                        type = group.type,
+                                                        songs = group.songs,
+                                                        downloadId = group.downloadId,
+                                                    ),
+                                                )
+                                            }
+                                    },
                                     onYourPlaylistsShowAll = {
-                                        navigator.clear()
-                                        selectedTab = TAB_LIBRARY
+                                        if (!LocalMediaRepository.hasStoragePermission(context)) {
+                                            mediaPermissionLauncher.launch(mediaPermission)
+                                        }
+                                        viewModel.openDetail(
+                                            browseId = "local:all",
+                                            title = context.getString(R.string.local_music),
+                                            subtitle = context.getString(R.string.audio_files_on_device),
+                                        )
+                                        localFolderStates.getOrPut("local:all") { LocalFolderState() }.tab = LocalFolderTab.PLAYLISTS
                                     },
                                 )
                                 TAB_EXPLORE -> selectedMoodGenre?.let { category ->
@@ -7393,39 +7420,40 @@ private fun homeSectionsFor(
 }.distinctBy { it.key }
 
 /**
- * Playlists shown in Home's "Your Playlists" shelf: always includes local
- * playlists from [com.music.bitchord.data.spotify.LocalPlaylistStore] and, when
- * signed in, appends YouTube Music's Library Playlists shelf without duplicates.
- * Kept outside [BitChordApp] to avoid growing that composable past the JVM limit.
+ * On-device playlists shown in Home's "Your Playlists" shelf — the exact same
+ * [OfflinePlaylists] list displayed in Local music → Playlists (`Liked songs`
+ * first, then custom playlists). Works signed out and stays in sync whenever a
+ * playlist is created, renamed, edited, or deleted. Kept outside [BitChordApp]
+ * to avoid growing that composable past the JVM limit.
  */
-private fun yourPlaylistsForHome(
-    localPlaylistItems: List<ShelfItem>,
-    libraryState: UiState<com.music.bitchord.data.model.LibraryPage>,
-    signedIn: Boolean,
-): List<ShelfItem> {
-    if (!signedIn) return localPlaylistItems
-    val ytPlaylists = (libraryState as? UiState.Success)
-        ?.data
-        ?.shelves
-        ?.firstOrNull { it.title == YtMusicRepository.PLAYLISTS_SHELF }
-        ?.items
-        .orEmpty()
-    if (ytPlaylists.isEmpty()) return localPlaylistItems
-    if (localPlaylistItems.isEmpty()) return ytPlaylists
-    val seen = HashSet<String>()
-    return (localPlaylistItems + ytPlaylists).filter { item ->
-        val id = item.browseId
-        id == null || seen.add(id)
-    }
+@Composable
+private fun offlinePlaylistShelfItems(
+    groups: List<com.music.bitchord.data.LocalGroup>,
+): List<ShelfItem> = groups.map { group ->
+    ShelfItem(
+        title = group.title,
+        subtitle = androidx.compose.ui.res.pluralStringResource(
+            R.plurals.song_count_plural,
+            group.songs.size,
+            group.songs.size,
+        ),
+        thumbnailUrl = group.thumbnailUrl,
+        videoId = null,
+        browseId = group.browseId,
+    )
 }
 
-/** Up to 4 distinct cover URLs per local playlist for Home's 2×2 playlist collage. */
-private fun localPlaylistCoverMap(
-    playlists: List<com.music.bitchord.data.spotify.LocalPlaylist>,
+/** Up to 4 distinct cover URLs per custom offline playlist for Home's 2×2 collage. */
+private fun offlinePlaylistCoverMap(
+    playlists: List<com.music.bitchord.data.OfflinePlaylist>,
 ): Map<String, List<String>> = playlists.associate { playlist ->
-    playlist.browseId to playlist.songs
-        .mapNotNull { it.thumbnailUrl?.takeIf(String::isNotBlank) }
-        .distinct()
-        .take(4)
+    playlist.browseId to if (playlist.isLiked) {
+        emptyList()
+    } else {
+        playlist.songs
+            .mapNotNull { it.thumbnailUrl?.takeIf(String::isNotBlank) }
+            .distinct()
+            .take(4)
+    }
 }
 

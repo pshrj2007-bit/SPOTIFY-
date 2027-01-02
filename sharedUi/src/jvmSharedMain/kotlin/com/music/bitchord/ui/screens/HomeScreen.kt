@@ -1430,9 +1430,10 @@ internal fun ShelfCard(
 
 /**
  * Home's "Your Playlists" row: mirrors [TopPicksShelf]'s large section heading
- * with an optional "See all" action to jump straight to the Library tab, and
- * scrolls sideways through rounded-square playlist cards (2×2 collage when four
- * distinct covers are available, single cover otherwise, or a music-note tile).
+ * with an optional "See all" action to jump straight to Local music → Playlists,
+ * and scrolls sideways through rounded-square playlist cards (heart tile for
+ * Liked songs, 2×2 collage when four distinct covers are available, single
+ * cover otherwise, or a music-note tile).
  */
 @Composable
 private fun YourPlaylistsShelf(
@@ -1486,6 +1487,8 @@ private fun YourPlaylistsShelf(
     }
 }
 
+private const val OFFLINE_LIKED_BROWSE_ID = "local:offline:liked"
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun YourPlaylistCard(
@@ -1496,7 +1499,8 @@ private fun YourPlaylistCard(
     modifier: Modifier = Modifier.width(SHELF_CARD_WIDTH),
 ) {
     val shape = RoundedCornerShape(12.dp)
-    val singleCover = item.thumbnailUrl?.takeIf { it.isNotBlank() } ?: collageUrls.firstOrNull()
+    val isLiked = item.browseId == OFFLINE_LIKED_BROWSE_ID
+    val singleCover = if (isLiked) null else (item.thumbnailUrl?.takeIf { it.isNotBlank() } ?: collageUrls.firstOrNull())
     Column(
         modifier = modifier
             .longPressMenuClickable(onClick = onClick, onLongClick = onLongPress)
@@ -1512,6 +1516,14 @@ private fun YourPlaylistCard(
             contentAlignment = Alignment.Center,
         ) {
             when {
+                isLiked -> {
+                    Icon(
+                        imageVector = BitChordIcons.HeartFilled,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(44.dp),
+                    )
+                }
                 collageUrls.size >= 4 -> {
                     Column(Modifier.fillMaxSize()) {
                         Row(Modifier.weight(1f).fillMaxWidth()) {
